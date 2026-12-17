@@ -1,34 +1,36 @@
-# 学业风险预警系统（挂科风险预测）
+# Academic Risk Early Warning System
 
-本系统依据学生历史成绩预测其在本学期是否挂科，涵盖原始成绩单读取、数据清洗、特征构造、模型训练与评估的完整流程。系统使用 10 个特征与 14 个模型，核心代码集中于 4 个文件。
+**English** | [简体中文](README.zh-CN.md)
 
-原始成绩单不随仓库提供，运行前需按约定格式准备数据。
+This system uses a student's past grades and current course load to predict whether they will fail at least one course this semester. Four Python files handle the entire workflow, from reading and cleaning transcripts to building 10 features and comparing up to 14 models.
 
-## 环境依赖
+The repository does not include student transcripts. Before you run the system, [prepare your own data](#data-preparation) in the format below.
+
+## Dependencies
 
 ```bash
-# 必需依赖
+# Required
 pip install pandas numpy "scikit-learn>=1.10" xlrd
-# 可选依赖
+# Optional
 pip install xgboost lightgbm
 ```
 
-| 依赖 | 是否必需 | 说明 |
+| Package | Required? | Purpose |
 |---|---|---|
-| pandas、numpy | 必需 | 数据读取与处理 |
-| scikit-learn（1.10 及以上） | 必需 | 模型训练与评估。代码使用了 1.10 版本引入的 `LogisticRegression(alpha=...)` 参数与 `newton-cd` 求解器，低版本会在训练步骤报错 |
-| xlrd | 必需 | 读取 `.xls` 格式的成绩单 |
-| xgboost、lightgbm | 可选 | 未安装时自动跳过对应模型，不影响其余模型 |
+| pandas, numpy | Yes | Load and process data. |
+| scikit-learn (1.10 or later) | Yes | Train and evaluate models. The code uses the `alpha` parameter of `LogisticRegression` and the `newton-cd` solver, both introduced in 1.10. Earlier versions fail during training. |
+| xlrd | Yes | Read `.xls` transcripts. |
+| xgboost, lightgbm | No | The system skips the corresponding model if its package is missing. Other models still run. |
 
-## 数据准备
+## Data preparation
 
-### 目录结构
+### Directory layout
 
-程序读取本项目所在目录的**上一级目录**下各子目录中的全部 `.xls` 文件，目录组织方式如下：
+Place the transcript folders alongside the project directory. From the project root, the search pattern is `../*/*.xls`. The program reads every matching file.
 
-```
-任意目录/
-├── AcademicRiskEarlyWarningSystem/   本项目
+```text
+parent/
+├── AcademicRiskEarlyWarningSystem/   Project directory
 ├── 16级软工成绩/
 │   ├── 16级软工1班.xls
 │   ├── 16级软工2班.xls
@@ -39,163 +41,170 @@ pip install xgboost lightgbm
     └── ...
 ```
 
-### 文件夹命名
+### Folder names
 
-年级与专业均从文件夹名称中解析，命名需符合"年级数 + 级 + 专业 + 成绩"的格式，例如 `16级软工成绩`：
+Use the pattern `<cohort>级<major>成绩`. Keep the Chinese characters `级` and `成绩` in the folder name. For example, `16级软工成绩` identifies cohort `16` and the software engineering major (`软工`).
 
-- **年级**：取路径中首个"数字 + 级"，用于划分训练集、验证集与测试集；
-- **专业**：取文件夹名称去掉开头的年级前缀与结尾的"成绩"。
+- **Cohort** comes from the first sequence of digits followed by `级` in the path. It determines which records go into the training, validation, and test sets.
+- **Major** comes from the folder name after removing the cohort prefix and the `成绩` suffix.
 
-文件名称不参与解析，仅要求扩展名为 `.xls`。
+You can choose any filename with the `.xls` extension.
 
-### 列要求
+### Required columns
 
-每个 `.xls` 文件需包含以下列，其余列不参与计算：
+Each spreadsheet must use the exact Chinese column headers below. The program ignores other columns.
 
-| 列名 | 说明 | 示例 |
+| Column | Meaning | Example |
 |---|---|---|
-| `学号` | 学生唯一标识 | — |
-| `开课学期` | 格式为 `起始年份-结束年份-第几学期` | `2023-2024-1` |
-| `课程名称` | 用于计算课程历史挂科率 | 高等数学 |
-| `总成绩` | 数字分数或等级制文字 | `85`、`及格` |
-| `成绩标志` | 异常标记，正常考试为空 | `缺考`、`缓考` |
-| `学分` | 课程学分 | `4` |
-| `考试性质` | 区分首次修读与补考、重修 | `正常考试` |
+| `学号` | Unique student ID | — |
+| `开课学期` | Semester in `start year-end year-semester number` format | `2023-2024-1` |
+| `课程名称` | Course name, used to calculate historical failure rates | `高等数学` (Advanced Mathematics) |
+| `总成绩` | Final grade, either a numeric score or a text grade | `85`, `及格` (pass) |
+| `成绩标志` | Special status flag. Leave blank for a regular exam. | `缺考` (absent), `缓考` (deferred) |
+| `学分` | Course credits | `4` |
+| `考试性质` | Exam type, used to distinguish first attempts from resits and repeated courses | `正常考试` (regular exam) |
 
-### 清洗规则
+### Data cleaning
 
-| 记录类型 | 处理方式 |
+| Record | How the system handles it |
 |---|---|
-| 数字成绩 | 低于 60 分记为挂科，否则记为通过 |
-| `优`、`良`、`中`、`及格`、`合格` | 记为通过，不计入均分计算 |
-| `不及格`、`不合格` | 记为挂科，不计入均分计算 |
-| `成绩标志` 为 `缺考`、`缓考`、`免修`、`免考`、`取消考试资格` | 视为成绩未知，整条剔除 |
-| `考试性质` 不为 `正常考试` | 视为补考或重修，整条剔除 |
+| Numeric grade | Scores below 60 count as failures. Scores of 60 or above count as passes. |
+| `优`, `良`, `中`, `及格`, `合格` | Count as passes. Exclude from grade averages. |
+| `不及格`, `不合格` | Count as failures. Exclude from grade averages. |
+| `成绩标志` is `缺考`, `缓考`, `免修`, `免考`, or `取消考试资格` | Treat the outcome as unknown and discard the record. |
+| `考试性质` has a value other than `正常考试` | Discard the record as a resit or a repeated course. |
 
-## 运行方式
+## Usage
 
-在项目根目录下执行以下命令：
+Run these commands from the project root.
 
-| 命令 | 功能 |
+| Command | What it does |
 |---|---|
-| `python main.py` | 启动交互菜单，按提示选择操作 |
-| `python main.py all` | 依次完成特征构造与模型训练 |
-| `python main.py data` | 仅进行特征构造，生成 `data/samples.csv` |
-| `python main.py train` | 仅进行模型训练与评估，需先生成 `data/samples.csv` |
+| `python main.py` | Open the interactive menu. Choose `1` for the full workflow, `2` for data preparation, or `3` for training. |
+| `python main.py all` | Build the features, then train and evaluate the models. |
+| `python main.py data` | Build the features and write `data/samples.csv`. |
+| `python main.py train` | Train and evaluate the models using an existing `data/samples.csv`. |
 
-`data` 步骤生成的 `data/samples.csv` 每行对应一个"学生 × 学期"，包含 10 个特征、标签 `是否挂科`，以及 `学号`、`级`、`专业`、`开课学期` 等辅助列。
+The `data` step writes one row per student per semester. Each row contains 10 features, the target label `是否挂科`, and metadata such as `学号` (student ID), `级` (cohort), `专业` (major), and `开课学期` (semester).
 
-`train` 步骤依次训练全部模型，并在控制台输出按验证集 PR-AUC 降序排列的对比表，内容包括各模型的验证集 PR-AUC、验证集 Recall@Top10%、测试集 PR-AUC 及训练耗时。
+The `train` step trains each available model in turn. It prints a comparison table sorted by validation PR-AUC, highest first. The table shows validation PR-AUC, validation Recall@Top10%, test PR-AUC, and elapsed time in seconds for each model.
 
-## 项目结构
+## Project structure
 
-```
+```text
 AcademicRiskEarlyWarningSystem/
-├── main.py               程序入口，提供命令行菜单并组织处理流程
-├── prepare.py            数据处理：读取 .xls、清洗、构造 10 个特征
-├── models.py             14 个模型的定义与训练
-├── evaluate.py           4 个评估指标
-├── data/                 运行后生成的 samples.csv（不上传）
-└── README.md
+├── main.py               Command-line menu and workflow
+├── prepare.py            Transcript loading, data cleaning, and feature engineering
+├── models.py             Model definitions and training for 14 models
+├── evaluate.py           Four evaluation metrics
+├── data/                 Generated samples.csv (keep private)
+├── README.md             English documentation
+└── README.zh-CN.md       Simplified Chinese documentation
 ```
 
-## 处理流程
+## Workflow
 
-1. **读取**：`prepare.load_raw()` 将全部成绩单合并为长表，每行对应一条修课记录（学生 × 课程 × 考试）。
-2. **清洗**：`prepare.clean()` 判定每条记录是否挂科，剔除补考、重修及成绩未知的记录。
-3. **样本构造**：`prepare.build_samples()` 将长表转换为"学生 × 学期"形式的样本表，并写入 `data/samples.csv`。
-4. **数据划分**：`main.py` 按年级划分训练集、验证集与测试集。
-5. **训练评估**：`models.py` 依次训练各模型，`evaluate.py` 计算评估指标并汇总输出。
+1. **Load transcripts.** `prepare.load_raw()` combines all spreadsheets into a single table with one row per student, course, and exam attempt.
+2. **Clean records.** `prepare.clean()` determines whether each attempt was a pass or a failure and removes resits, repeated courses, and records with unknown outcomes.
+3. **Build samples.** `prepare.build_samples()` creates one row per eligible student per semester. `main.py` saves the result to `data/samples.csv`.
+4. **Split the data.** `main.py` assigns cohorts to the training, validation, and test sets.
+5. **Train and evaluate.** `models.py` trains each model, `evaluate.py` computes the metrics, and `main.py` prints the results.
 
-所有特征仅基于目标学期之前的数据计算，目标学期仅提供选课信息（课程与学分）及标签。修改特征或清洗逻辑时需保持该约束，以免引入数据泄漏。
+To prevent **data leakage**, use grades only from semesters before the one you are predicting (the target semester). The only inputs from the target semester are course names and credits. Grades from that semester determine the label. Keep this rule in mind when changing the features or cleaning logic.
 
-## 特征说明
+## Features
 
-| 特征 | 含义 |
+| Feature | Definition |
 |---|---|
-| `hist_courses` | 目标学期之前修读的课程门数 |
-| `hist_mean` | 目标学期之前的学分加权均分 |
-| `hist_fail_count` | 目标学期之前的挂科门数 |
-| `hist_fail_rate` | 目标学期之前的挂科门数占修读门数的比例 |
-| `last_mean` | 上一学期的学分加权均分 |
-| `trend` | 上一学期均分与上上学期均分之差 |
-| `rank_pct` | 同一学期、同一专业内按历史均分计算的百分位排名 |
-| `load_credits` | 目标学期修读课程的总学分 |
-| `course_fail_rate` | 目标学期修读课程在既往学期的挂科率（按学分加权） |
-| `hist_absent` | 目标学期之前的缺考次数 |
+| `hist_courses` | Number of courses taken before the target semester |
+| `hist_mean` | Credit-weighted average grade across all previous semesters |
+| `hist_fail_count` | Number of courses failed in previous semesters |
+| `hist_fail_rate` | Fraction of previously taken courses that the student failed |
+| `last_mean` | Credit-weighted average grade in the previous semester |
+| `trend` | Average grade in the previous semester minus the average in the semester before it |
+| `rank_pct` | Percentile rank by `hist_mean` among students in the same major and target semester |
+| `load_credits` | Total credits for courses taken in the target semester |
+| `course_fail_rate` | Credit-weighted average of the historical failure rates for the target semester's courses |
+| `hist_absent` | Number of exams missed in previous semesters. The current cleaning step drops `缺考` records, so this count is always zero. |
 
-标签 `是否挂科` 表示该学期是否至少有一门课程挂科。既往修读课程不足 3 门时不生成样本，该阈值由 `prepare.build_samples()` 的 `min_history` 参数控制，默认值为 3。特征的缺失值在各模型的 `Pipeline` 中以训练集的中位数填补。
+The label `是否挂科` is `1` if the student failed at least one course in the target semester and `0` otherwise.
 
-## 数据划分
+By default, a student must have taken at least three courses in earlier semesters to qualify for a sample. To change this threshold, set `min_history` in `prepare.build_samples()`. Each model's `Pipeline` fills missing feature values with the corresponding medians from the training set.
 
-| 集合 | 年级 |
+## Data splits
+
+| Set | Cohorts |
 |---|---|
-| 训练集 | 16–21 级 |
-| 验证集 | 22 级 |
-| 测试集 | 23 级 |
+| Training | 16–21 |
+| Validation | 22 |
+| Test | 23 |
 
-数据按年级划分而非随机抽样，同一学生不会同时出现在不同集合中。年级列表在 `main.py` 的 `TRAIN_COHORTS`、`VAL_COHORTS`、`TEST_COHORTS` 中定义，使用其他数据集时需相应修改。
+The system splits records by enrollment cohort to keep each student's records in a single set. If your dataset covers different cohorts, update `TRAIN_COHORTS`, `VAL_COHORTS`, and `TEST_COHORTS` in `main.py`.
 
-## 模型清单
+## Models
 
-| 类别 | 模型 | 标准化 | 备注 |
+The model names below match the console output.
+
+| Family | Model | Standardized inputs? | Notes |
 |---|---|---|---|
-| 基线 | `Dummy(多数类)` | 否 | |
-| 线性模型 | `LinearReg(线性概率)` | 是 | 以最小二乘拟合 0/1 标签的自定义模型 |
-| 线性模型 | `LogReg(L2)` | 是 | |
-| 线性模型 | `LogReg(L2,加权)` | 是 | `class_weight="balanced"` |
-| 线性模型 | `LogReg(L1)` | 是 | L1 正则，`solver="newton-cd"` |
-| 朴素贝叶斯 | `GaussianNB` | 是 | |
-| 最近邻 | `KNN(k=25)` | 是 | 距离加权 |
-| 支持向量机 | `SVM(RBF)` | 是 | RBF 核 |
-| 决策树 | `DecisionTree` | 否 | 最大深度 5 |
-| Bagging | `RandomForest` | 否 | 400 棵树 |
-| Boosting | `GBDT(sklearn)` | 否 | |
-| Boosting | `XGBoost` | 否 | 可选依赖 |
-| Boosting | `LightGBM` | 否 | 可选依赖 |
-| 神经网络 | `MLP(64,32)` | 是 | 双隐藏层，启用早停 |
+| Baseline | `Dummy(多数类)` | No | Always predicts the majority class |
+| Linear model | `LinearReg(线性概率)` | Yes | Custom linear probability model that fits binary labels by least squares |
+| Linear model | `LogReg(L2)` | Yes | L2 regularization |
+| Linear model | `LogReg(L2,加权)` | Yes | `class_weight="balanced"` |
+| Linear model | `LogReg(L1)` | Yes | L1 regularization with `solver="newton-cd"` |
+| Naive Bayes | `GaussianNB` | Yes | Gaussian naive Bayes |
+| Nearest neighbors | `KNN(k=25)` | Yes | Distance-weighted votes |
+| Support vector machine | `SVM(RBF)` | Yes | Radial basis function kernel |
+| Decision tree | `DecisionTree` | No | Maximum depth of 5 |
+| Bagging | `RandomForest` | No | 400 trees |
+| Boosting | `GBDT(sklearn)` | No | Gradient-boosted decision trees |
+| Boosting | `XGBoost` | No | Optional dependency |
+| Boosting | `LightGBM` | No | Optional dependency |
+| Neural network | `MLP(64,32)` | Yes | Two hidden layers with early stopping |
 
-各模型均封装于 `Pipeline`（中位数填补 → 标准化 → 模型）中，预处理步骤仅在训练集上拟合。逻辑回归、KNN、SVM 与 MLP 对特征量纲敏感，需进行标准化；树模型无需标准化。新增模型可在 `models.py` 的 `build_models()` 中注册。
+Each model runs in a scikit-learn `Pipeline` that applies median imputation, optional standardization, and then the estimator. The pipeline fits all preprocessing steps on the training set alone. Logistic regression, KNN, SVM, and MLP are sensitive to feature scale, so their pipelines standardize the inputs. Tree models do not require scaling.
 
-## 评估指标
+To add a model, register it in `build_models()` in `models.py`.
 
-| 指标 | 说明 |
+## Evaluation metrics
+
+| Metric | Definition |
 |---|---|
-| PR-AUC | 精确率-召回率曲线下面积，作为模型排序的主指标 |
-| ROC-AUC | ROC 曲线下面积，作为辅助参考 |
-| Recall@Top10% | 风险评分最高的 10% 样本所覆盖的真实挂科样本比例 |
-| Lift@Top10% | 风险评分最高的 10% 样本的挂科率与整体挂科率之比 |
+| PR-AUC | The primary metric for ranking models. The system summarizes the precision–recall curve using `average_precision_score`. |
+| ROC-AUC | Area under the receiver operating characteristic curve, used as a secondary metric. |
+| Recall@Top10% | Fraction of all student-semester records with at least one failed course that fall in the highest-risk 10% of samples. |
+| Lift@Top10% | Failure rate in the highest-risk 10% of samples divided by the overall failure rate. |
 
-## 多专业数据
+## Multiple majors
 
-数据包含多个专业时，将各专业的成绩单文件夹置于同一目录下即可，程序自动从文件夹名称解析专业：
+Place all transcript folders under the same parent directory. The program extracts each major from its folder name.
 
-```
-任意目录/
+```text
+parent/
 ├── AcademicRiskEarlyWarningSystem/
-├── 23级软工成绩/        年级=23，专业=软工
-├── 23级网络工程成绩/    年级=23，专业=网络工程
-└── 23级艺术类成绩/      年级=23，专业=艺术类
+├── 23级软工成绩/        Cohort 23, major 软工 (Software Engineering)
+├── 23级网络工程成绩/    Cohort 23, major 网络工程 (Network Engineering)
+└── 23级艺术类成绩/      Cohort 23, major 艺术类 (Arts)
 ```
 
-专业不作为特征输入模型，仅作为分组维度用于以下计算：
+The system uses the major only to group records for two calculations. The models do not receive it as a separate feature.
 
-| 计算项 | 分组方式 |
+| Feature | Grouping |
 |---|---|
-| `rank_pct` | 按"学期 + 专业"分组排名 |
-| `course_fail_rate` | 按"专业 + 课程"分组统计历史挂科率 |
+| `rank_pct` | Rank students within each semester and major. |
+| `course_fail_rate` | Calculate historical failure rates separately for each major and course. |
 
-## 常见问题
+## Troubleshooting
 
-| 现象 | 原因及处理方法 |
+| Message or symptom | What to do |
 |---|---|
-| 提示 `FileNotFoundError: 在 ... 下没有找到 .xls 文件` | 成绩单未位于本项目上一级目录的子目录中。默认读取路径为 `ROOT.parent`，可在 `main.py` 的 `step_data()` 中修改 `prepare.load_raw()` 的参数 |
-| 文件存在但未被读取 | 仅支持 `.xls` 格式，`.xlsx` 文件需另存为 `.xls` |
-| 提示 `TypeError: LogisticRegression.__init__() got an unexpected keyword argument 'alpha'` | scikit-learn 版本低于 1.10，需执行 `pip install -U "scikit-learn>=1.10"` 升级 |
-| 提示 `（未安装 xgboost，跳过）` | 未安装可选依赖，对应模型不参与训练；如需使用，安装 `xgboost` 与 `lightgbm` |
-| 提示 `找不到样本数据，请先运行：python main.py data` | 尚未生成 `data/samples.csv`，需先执行 `python main.py data` |
-| 更换数据集后模型未能正常训练 | 数据年级与默认划分（16–21 级、22 级、23 级）不一致，需修改 `main.py` 中的年级列表 |
+| `FileNotFoundError: 在 ... 下没有找到 .xls 文件` | No `.xls` files were found. Put the transcript folders alongside the project directory. To change the default search location (`ROOT.parent`), edit the argument to `prepare.load_raw()` in `step_data()` in `main.py`. |
+| The program skips an existing file | Only `.xls` files are supported. Use **Save As** to convert `.xlsx` workbooks to `.xls`. |
+| `TypeError: LogisticRegression.__init__() got an unexpected keyword argument 'alpha'` | Upgrade scikit-learn with `pip install -U "scikit-learn>=1.10"`. |
+| `（未安装 xgboost，跳过）` | XGBoost is missing, so the system skipped it. Run `pip install xgboost lightgbm` to enable both optional models. |
+| `找不到样本数据，请先运行：python main.py data` | Run `python main.py data` to generate `data/samples.csv` before training. |
+| Training fails after switching datasets | Check that the cohort codes match the default split (16–21, 22, 23). Update the cohort lists in `main.py` to match your data. |
 
-## 隐私说明
+## Privacy
 
-原始成绩单包含学生真实姓名与学号，运行生成的 `data/samples.csv` 亦包含学号。仓库的 `.gitignore` 已排除 `data/` 目录，原始成绩单应存放于仓库目录之外。请勿将任何成绩数据上传至公开仓库，对外仅发布聚合后的统计结果。
+Raw transcripts contain students' names and IDs. The generated `data/samples.csv` also contains student IDs. Store raw transcripts outside the repository and add `data/` to `.gitignore` before committing any changes. Never upload student records to a public repository. Share only aggregate statistics.
